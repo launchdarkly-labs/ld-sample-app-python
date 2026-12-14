@@ -1,127 +1,157 @@
+# ToggleWear Mini: a small storefront that shows how to use LaunchDarkly
+# feature flags and targeting from Python (this file) and from JavaScript
+# in the browser (static/js/app.js).
+#
+# What to look for in this file:
+#   1. Connecting to LaunchDarkly      -> "Connect to LaunchDarkly" below
+#   2. Building a context              -> build_context()
+#   3. Evaluating a flag for a context -> get_products()
+
 import os
-from flask import Flask
-from flask import render_template
-from flask import make_response
-from flask import request
-from flask_cors import CORS
+
 import ldclient
-from ldclient.config import Config
 from dotenv import load_dotenv
+from flask import Flask, request
+from ldclient import Context
+from ldclient.config import Config
 
+# ---------------------------------------------------------------------------
+# Sample data
+# ---------------------------------------------------------------------------
+
+# The people you can "shop as". Each one becomes a LaunchDarkly context.
+# `role` and `tier` are the attributes the targeting rules look at.
+#   role: "shopper", "beta" or "developer"
+#   tier: "none", "gold" or "platinum"
+# fmt: off
+SHOPPERS = [
+    {"key": "guest",          "name": "Guest",          "role": "shopper",   "tier": "none",     "anonymous": True},
+    {"key": "alex-rivera",    "name": "Alex Rivera",    "role": "shopper",   "tier": "gold",     "anonymous": False},
+    {"key": "diane-whitaker", "name": "Diane Whitaker", "role": "shopper",   "tier": "platinum", "anonymous": False},
+    {"key": "megan-caldwell", "name": "Megan Caldwell", "role": "beta",      "tier": "none",     "anonymous": False},
+    {"key": "chris-donovan",  "name": "Chris Donovan",  "role": "developer", "tier": "none",     "anonymous": False},
+]
+
+# `price` is in whole US dollars.
+# `earlyAccess` means the product is part of the "early access drop".
+PRODUCTS = [
+    {"name": "ToggleWear Hoodie",  "price": 68, "image": "hoodie.webp",     "earlyAccess": True},
+    {"name": "ToggleWear Tee",     "price": 34, "image": "tee.webp",        "earlyAccess": True},
+    {"name": "Bucket Hat",         "price": 34, "image": "bucket-hat.webp", "earlyAccess": True},
+    {"name": "Checkerboard Socks", "price": 18, "image": "socks.webp",      "earlyAccess": True},
+    {"name": "ToggleWear Cap",     "price": 32, "image": "cap.webp",        "earlyAccess": False},
+    {"name": "Enamel Mug Set",     "price": 28, "image": "mugs.webp",       "earlyAccess": False},
+    {"name": "Sticker Pack",       "price": 12, "image": "stickers.webp",   "earlyAccess": False},
+    {"name": "Canvas Tote",        "price": 24, "image": "tote.webp",       "earlyAccess": False},
+]
+# fmt: on
+
+# ---------------------------------------------------------------------------
+# LaunchDarkly
+# ---------------------------------------------------------------------------
+
+# Read LD_SDK_KEY and LD_CLIENT_KEY from a .env file, if there is one.
 load_dotenv()
+sdk_key = os.environ["LD_SDK_KEY"]
+client_side_id = os.environ["LD_CLIENT_KEY"]
 
-with open("static/js/keys.js", "w") as f:
-    f.write('const clientKey = "' + os.environ["LD_CLIENT_KEY"] + '";')
+# Connect to LaunchDarkly. Create one client and share it for the life
+# of the app. It keeps a streaming connection open, so flag changes
+# arrive within moments and every evaluation uses the latest rules.
+ldclient.set_config(Config(sdk_key))
 
-app = Flask(__name__)
-CORS(app)
+# This waits up to 5 seconds for the first set of flag data.
+client = ldclient.get()
 
-
-class change_tracker:
-    def __call__(self, changed):
-        print(
-            "Flag key: "
-            + str(changed.key)
-            + ", Old value: "
-            + str(changed.old_value)
-            + ", New value: "
-            + str(changed.new_value)
-        )
-
-
-changer = change_tracker()
-
-ldclient.set_config(Config(os.environ["LD_SDK_KEY"]))
-
-if ldclient.get().is_initialized():
-    print("SDK successfully initialized!")
+if client.is_initialized():
+    print("LaunchDarkly SDK successfully initialized!")
 else:
-    print("SDK failed to initialize")
+    print("LaunchDarkly SDK failed to initialize. Flags will use fallback values.")
 
-mycontext = ldclient.Context.from_dict(
-    {
-        "kind": "multi",
-        "user": {
-            "key": "user-018e7bd4-ab96-782e-87b0-b1e32082b481",
-            "name": "Miriam Wilson",
-            "language": "en",
-            "tier": "premium",
-            "userId": "mwilson",
-            "role": "developer",
-            "email": "miriam.wilson@example.com",
-        },
-        "device": {
-            "key": "device-018e7bd4-ab96-782e-87b0-b1e32082b481",
-            "os": "macOS",
-            "osVersion": "15.6",
-            "model": "MacBook Pro",
-            "manufacturer": "Apple",
-        },
-    }
-)
+# Note: the Python SDK can also tell you when a flag changes, with
+# client.flag_tracker.add_listener(...). This app does not need it: the
+# client always holds the latest flag data, so each request evaluates the
+# current rules. The browser listens for changes instead
+# (see static/js/app.js).
 
-ldclient.get().flag_tracker.add_flag_value_change_listener(
-    "coffee-promo-1", mycontext, changer
-)
-ldclient.get().flag_tracker.add_flag_value_change_listener(
-    "coffee-promo-2", mycontext, changer
-)
+
+def build_context(shopper):
+    """
+    A context tells LaunchDarkly who a flag is being evaluated for.
+    Targeting rules match on its attributes (here: `role` and `tier`).
+    The browser builds the same context in static/js/app.js.
+    """
+    return (
+        Context.builder(shopper["key"])
+        .kind("user")
+        .name(shopper["name"])
+        .anonymous(shopper["anonymous"])
+        .set("role", shopper["role"])
+        .set("tier", shopper["tier"])
+        .build()
+    )
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
+# Everything that is not listed here is a plain file from the static folder.
+app = Flask(__name__, static_folder="static", static_url_path="")
 
 
 @app.route("/")
-def show_page():
-    current_route_rule = str(request.url_rule)
-    home_page_slider = ldclient.get().variation(
-        "release-home-page-slider", mycontext, False
-    )
-    coffee_promo_1 = ldclient.get().variation("coffee-promo-1", mycontext, False)
-    coffee_promo_2 = ldclient.get().variation("coffee-promo-2", mycontext, False)
-    retval = make_response(
-        render_template(
-            "index.html",
-            current_route_rule=current_route_rule,
-            home_page_slider=home_page_slider,
-            coffee_promo_1=coffee_promo_1,
-            coffee_promo_2=coffee_promo_2,
-        )
-    )
-    return retval
+def get_page():
+    return app.send_static_file("index.html")
 
 
-@app.route("/about")
-def show_about():
-    current_route_rule = str(request.url_rule)
-    retval = make_response(
-        render_template("about.html", current_route_rule=current_route_rule)
-    )
-    return retval
+@app.route("/api/config")
+def get_config():
+    """
+    GET /api/config
+    Gives the browser what it needs to start the JavaScript SDK.
+    The client-side ID is safe to share with browsers. The SDK key is not.
+    """
+    return {"clientSideId": client_side_id, "shoppers": SHOPPERS}
 
 
-@app.route("/products")
-def show_products():
-    current_route_rule = str(request.url_rule)
-    retval = make_response(
-        render_template("products.html", current_route_rule=current_route_rule)
-    )
-    return retval
+@app.route("/api/products")
+def get_products():
+    """
+    GET /api/products?shopper=alex-rivera
+    Evaluates the `memberPricing` flag in Python for the chosen shopper.
+    """
+    # Find the shopper the browser asked for. Fall back to the guest.
+    shopper = SHOPPERS[0]
+    for each in SHOPPERS:
+        if each["key"] == request.args.get("shopper"):
+            shopper = each
+    context = build_context(shopper)
+
+    # Evaluate the flag. The last argument is the fallback value, used when
+    # the flag does not exist or LaunchDarkly cannot be reached.
+    member_pricing = client.variation("memberPricing", context, False)
+
+    products = []
+    for product in PRODUCTS:
+        # Members get 15% off, rounded to the nearest dollar.
+        member_price = None
+        if member_pricing:
+            member_price = round(product["price"] * 0.85)
+        products.append({**product, "memberPrice": member_price})
+
+    return {"memberPricing": member_pricing, "products": products}
 
 
-@app.route("/contact")
-def show_contact():
-    current_route_rule = str(request.url_rule)
-    retval = make_response(
-        render_template("contact.html", current_route_rule=current_route_rule)
-    )
-    return retval
-
-
-@app.route("/api/banner")
-def home_page_banner():
-    primary_banner = ldclient.get().variation(
-        "banner-text", mycontext, "No banner text found!"
-    )
-    return {"primaryBanner": primary_banner}
-
+# ---------------------------------------------------------------------------
+# Start up
+# ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    app.run(debug=True, host="0.0.0.0", port=3000)
+    print("ToggleWear Mini is running at http://localhost:3000")
+    app.run(host="0.0.0.0", port=3000)
+
+    # app.run() returns when you press Ctrl+C. Send any analytics events
+    # that are still waiting, then disconnect.
+    client.close()
+    print("Service closed successfully")

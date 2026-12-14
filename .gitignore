@@ -160,5 +160,4 @@ cython_debug/
 #.idea/
 
 .vscode
-static/js/keys.js
 .DS_Store
