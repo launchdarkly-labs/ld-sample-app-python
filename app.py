@@ -7,13 +7,18 @@
 #   2. Building a context              -> build_context()
 #   3. Evaluating a flag for a context -> get_products()
 
+import logging
 import os
+import sys
 
 import ldclient
 from dotenv import load_dotenv
 from flask import Flask, request
 from ldclient import Context
 from ldclient.config import Config
+
+# The port the site runs on.
+PORT = 3000
 
 # ---------------------------------------------------------------------------
 # Sample data
@@ -50,10 +55,24 @@ PRODUCTS = [
 # LaunchDarkly
 # ---------------------------------------------------------------------------
 
+
+
+def read_key(name):
+    """
+    Reads a key from the environment. If the key is missing, this prints a
+    message and stops the app.
+    """
+    if name not in os.environ:
+        sys.exit(
+            f"{name} is not set. Add it to the .env file, or set it as an environment variable."
+        )
+    return os.environ[name]
+
+
 # Read LD_SDK_KEY and LD_CLIENT_KEY from a .env file, if there is one.
 load_dotenv()
-sdk_key = os.environ["LD_SDK_KEY"]
-client_side_id = os.environ["LD_CLIENT_KEY"]
+sdk_key = read_key("LD_SDK_KEY")
+client_side_id = read_key("LD_CLIENT_KEY")
 
 # Connect to LaunchDarkly. Create one client and share it for the life
 # of the app. It keeps a streaming connection open, so flag changes
@@ -66,7 +85,10 @@ client = ldclient.get()
 if client.is_initialized():
     print("LaunchDarkly SDK successfully initialized!")
 else:
-    print("LaunchDarkly SDK failed to initialize. Flags will use fallback values.")
+    print(
+        "LaunchDarkly SDK failed to initialize. Flags will use fallback values.",
+        file=sys.stderr,
+    )
 
 # Note: the Python SDK can also tell you when a flag changes, with
 # client.flag_tracker.add_listener(...). This app does not need it: the
@@ -148,8 +170,11 @@ def get_products():
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    print("ToggleWear Mini is running at http://localhost:3000")
-    app.run(host="0.0.0.0", port=3000)
+    # Keep the output short: hide Flask's line for every request.
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
+
+    print(f"ToggleWear Mini is running at http://localhost:{PORT}")
+    app.run(host="0.0.0.0", port=PORT)
 
     # app.run() returns when you press Ctrl+C. Send any analytics events
     # that are still waiting, then disconnect.

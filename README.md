@@ -201,16 +201,16 @@ To run the site:
 python3 app.py
 ```
 
-When it is ready you will see these two lines, followed by a few lines from
-Flask:
+When it is ready you will see:
 
 ```
 LaunchDarkly SDK successfully initialized!
 ToggleWear Mini is running at http://localhost:3000
+ * Serving Flask app 'app'
+ * Debug mode: off
 ```
 
-Flask warns that this is a development server. That is expected for a
-sample app.
+The last two lines come from Flask.
 
 In your browser, navigate to:
 
@@ -218,8 +218,8 @@ In your browser, navigate to:
 http://localhost:3000
 ```
 
-If you change `app.py`, restart the server. Changes to the files in `static`
-show up when you reload the page.
+If you change `app.py`, stop the server and run `python3 app.py` again.
+Changes to the files in `static` show up when you reload the page.
 
 Press Ctrl+C to stop the server. When you're finished and wish to exit the
 virtual environment:
@@ -246,11 +246,11 @@ whenever a flag value changes for the current context, whatever the cause.
 | Problem                                      | Fix                                                                                                     |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `ModuleNotFoundError: No module named ...`   | Activate the virtual environment, then run `pip install -r requirements.txt`.                           |
-| `KeyError: 'LD_SDK_KEY'`                     | A key is missing (the message may name `LD_CLIENT_KEY` instead). Create the `.env` file in the same folder as `app.py`. |
+| `LD_SDK_KEY is not set`                      | A key is missing (the message may name `LD_CLIENT_KEY` instead). Create the `.env` file in the same folder as `app.py`. |
 | `LaunchDarkly SDK failed to initialize`      | The SDK key is wrong. Copy it again. Make sure it is the SDK key, not the mobile key or client-side ID. |
 | Browser console says `Environment not found` | The client-side ID is wrong, or it is from a different environment than the SDK key.                    |
 | A flag never changes in the browser          | Check **SDKs using Client-side ID** on that flag, and check the flag key matches exactly.               |
 | Switching shoppers changes nothing           | Check the flag is **On** and the segments are in the same environment as your keys.                     |
-| `Port 3000 is in use by another program`     | Stop the other program, or change `3000` near the end of `app.py`.                                      |
+| `Port 3000 is in use by another program`     | Stop the other program, or change `PORT` near the top of `app.py`.                                      |
 
 Enjoy!
