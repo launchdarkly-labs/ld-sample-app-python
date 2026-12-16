@@ -6,6 +6,7 @@
 #   1. Connecting to LaunchDarkly      -> "Connect to LaunchDarkly" below
 #   2. Building a context              -> build_context()
 #   3. Evaluating a flag for a context -> get_products()
+#   4. Sending a custom event          -> add_to_cart()
 
 import logging
 import os
@@ -137,22 +138,30 @@ def get_config():
     return {"clientSideId": client_side_id, "shoppers": SHOPPERS}
 
 
+def find_shopper():
+    """Finds the shopper the browser asked for. Falls back to the guest."""
+    shopper = SHOPPERS[0]
+    for each in SHOPPERS:
+        if each["key"] == request.args.get("shopper"):
+            shopper = each
+    return shopper
+
+
 @app.route("/api/products")
 def get_products():
     """
     GET /api/products?shopper=alex-rivera
     Evaluates the `memberPricing` flag in Python for the chosen shopper.
     """
-    # Find the shopper the browser asked for. Fall back to the guest.
-    shopper = SHOPPERS[0]
-    for each in SHOPPERS:
-        if each["key"] == request.args.get("shopper"):
-            shopper = each
-    context = build_context(shopper)
+    context = build_context(find_shopper())
 
     # Evaluate the flag. The last argument is the fallback value, used when
     # the flag does not exist or LaunchDarkly cannot be reached.
-    member_pricing = client.variation("memberPricing", context, False)
+    #
+    # variation() gives only the value. variation_detail() also gives the
+    # reason for the value, such as which rule matched.
+    detail = client.variation_detail("memberPricing", context, False)
+    member_pricing = detail.value
 
     products = []
     for product in PRODUCTS:
@@ -162,7 +171,28 @@ def get_products():
             member_price = round(product["price"] * 0.85)
         products.append({**product, "memberPrice": member_price})
 
-    return {"memberPricing": member_pricing, "products": products}
+    return {
+        "memberPricing": member_pricing,
+        "memberPricingReason": detail.reason,
+        "products": products,
+    }
+
+
+@app.route("/api/cart", methods=["POST"])
+def add_to_cart():
+    """
+    POST /api/cart?shopper=alex-rivera&product=Bucket%20Hat
+    Sends a custom event to LaunchDarkly. Metrics count these events, so
+    you can measure what a flag change does to your shoppers.
+    """
+    context = build_context(find_shopper())
+    product = request.args.get("product", "")
+
+    # "add-to-cart" is the event key. A metric in LaunchDarkly listens for
+    # this key. The data is optional and can be any JSON.
+    client.track("add-to-cart", context, data={"product": product})
+
+    return {"event": "add-to-cart", "product": product}
 
 
 # ---------------------------------------------------------------------------
